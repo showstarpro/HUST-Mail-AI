@@ -1,0 +1,8 @@
+{
+  "name": "HUST Mail AI",
+  "description": "Private Streamable HTTP MCP backend for on-demand HUST IMAP and SMTP mailbox access with Bearer authentication, UIDVALIDITY checks, and explicit confirmation gates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

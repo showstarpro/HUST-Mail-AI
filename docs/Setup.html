@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<title>HUST Mail AI · 配置助手</title>
+<style>
+:root{--ink:#13344a;--dim:#48616a;--jade:#006f63;--line:#ccdcd8;--paper:#fff;--lime:#dcf6bb;--bg:#f0f4f1}
+*{box-sizing:border-box}body{font:16px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+main{max-width:1090px;margin:auto;padding:4vw 26px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid var(--ink);padding-bottom:14px}
+header strong{letter-spacing:1.8px}header span,.small{font-size:13px;color:var(--dim)}header span:before{content:"";display:inline-block;border-radius:100%;background:var(--jade);width:8px;height:8px;margin-right:8px}
+h1{font-size:clamp(26px,4vw,38px);margin:32px 0 4px;line-height:1.3}p{margin:2px 0 16px;color:var(--dim)}
+section{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:22px;margin:28px 0}article{border:1px solid var(--line);background:var(--paper);padding:28px;border-radius:14px;min-width:0}
+h2{font-size:18px;margin:0 0 18px}b{color:var(--jade);font:600 14px monospace;margin-right:8px}label{display:block;font-weight:600;font-size:15px}
+input,textarea,select{border:1px solid #96b2ad;width:100%;font-size:15px;padding:10px 12px;line-height:1.5;background:#fff;color:var(--ink);border-radius:6px;min-width:0}
+input,select{margin:6px 0 14px}select{font-family:inherit}textarea{display:block;font:14px/1.6 ui-monospace,Consolas,monospace;background:#f3f7f5;resize:none;overflow:auto;border:0;overflow-wrap:anywhere;word-break:normal}
+button{border:1px solid #afc7bf;border-radius:6px;font:500 14px/1.35 system-ui;cursor:pointer;background:white;color:var(--jade);padding:6px 12px}
+button:hover{background:#edfaf6}button:disabled{opacity:.4;cursor:default}input:focus,select:focus,button:focus,textarea:focus{outline:2px solid var(--jade);outline-offset:2px}
+.cmd{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:16px 0 6px;font-size:14px}
+#status{font-weight:500;font-size:14px;color:var(--jade);margin:8px 0 0}#status.bad{color:#934a0b}
+.tip{color:var(--ink);font-size:14px;padding:14px 16px;background:#e8f5ee;border-radius:8px;margin:22px 0 0}
+footer{border-top:1px solid #afc7bf;padding:14px 0;font-size:14px;color:var(--dim)}@media(max-width:800px){section{grid-template-columns:1fr}article{padding:18px}main{padding:18px 14px}header{font-size:14px}}
+</style>
+</head>
+<body><main>
+<header><strong>HUST MAIL AI</strong><span>本地计算 · 无网络请求</span></header>
+<h1>把两个域名填到正确的位置</h1>
+<p>配合手册第 03 至 07 页使用。只输入公开网址，不要输入邮箱、密码、令牌或 Client Secret。</p>
+<noscript>请在本机浏览器中启用 JavaScript，或者直接查阅手册第 06 页。</noscript>
+<section>
+<article>
+<h2><b>01</b>填写公开信息</h2>
+<label for="origin">AI Studio 发布后的 App URL</label>
+<input id="origin" placeholder="https://my-mail.example.org" autocomplete="off" spellcheck="false">
+<label for="tenant">Auth0 应用的 Domain</label>
+<input id="tenant" placeholder="tenant.region.auth0.com" autocomplete="off" spellcheck="false">
+<label for="mode">需要的权限</label>
+<select id="mode"><option value="read">只读 · 6 个工具</option><option value="send">读信及发信 · 8 个工具</option><option value="full">完整配置 · 17 个工具</option></select>
+<p class="small">选项只改变下方的授权范围文本。请在 Auth0 角色、用户委托和插件配置中保持一致。</p>
+<button type="button" id="reset">清空输入</button>
+<p class="tip">应用信息中的 Client ID 与用户资料中的 User ID 要分别填写。回调地址由 ChatGPT 生成，必须从插件实际页面复制。</p>
+</article>
+<article>
+<h2><b>02</b>按用途复制</h2>
+<div id="status" role="status" aria-live="polite"></div>
+<div id="out"></div>
+</article></section>
+<footer>手册第 06 页 · 在 project 目录运行检查命令。此页面不保存表单或更改云端配置。重新加载后请再次核对所选权限。</footer>
+</main>
+<script>
+'use strict';
+function buildValues(rawBase,rawIssuer,mode) {
+  function clean(input,isIssuer) {
+    const raw = input.trim();
+    if (!raw || !/^(?:https:\/\/)?[a-z0-9.-]+(?:\/mcp)?\/?$/i.test(raw)) throw Error('请只填 HTTPS 网址或域名，不要包含参数、端口或私密信息。');
+    const url = new URL(/^https:\/\//i.test(raw) ? raw : 'https://' + raw);
+    const host = url.hostname;
+    if (!host.includes('.') || !/\.[a-z]{2,}$/.test(host) || !host.split('.').every(t=>/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(t))) throw Error('请检查域名拼写。');
+    if (isIssuer && !['/'].includes(url.pathname)) throw Error('Auth0 Domain 只填租户域名，不含 /mcp 或其他路径。');
+    if (!isIssuer && !['/','/mcp','/mcp/'].includes(url.pathname)) throw Error('请复制已发布应用的根地址。');
+    if (host === 'aistudio.google.com' || host === 'manage.auth0.com' || host === 'chatgpt.com') throw Error('请使用发布后的服务地址和租户域名，不能用管理控制台地址。');
+    if (host === 'tenant.region.auth0.com' || /(^|\.)example\.(org|com|net)$/.test(host)) throw Error('请把手册中的示例地址改成自己的实际地址。');
+    if (!isIssuer && host.endsWith('.auth0.com')) throw Error('第一个输入框请填发布后的邮箱服务地址。');
+    if (isIssuer && host.endsWith('.ai.studio')) throw Error('第二个输入框请填 Auth0 租户域名。');
+    return url.origin;
+  }
+  const base = clean(rawBase,false), issuer = clean(rawIssuer,true) + '/';
+  if (base + '/' === issuer) throw Error('请核对两个输入框，两个域名应各自对应不同服务。');
+  const scopes = {read:'mail:read',send:'mail:read mail:send',full:'mail:read mail:draft mail:send mail:manage mail:delete'}[mode];
+  if (!scopes) throw Error('请重新选择授权范围。');
+  return [base+'/mcp',issuer,scopes+' offline_access','npm run check:public -- '+base+' '+issuer];
+}
+const find=id=>document.getElementById(id);
+const fields=['HUST_MCP_RESOURCE · API 标识与插件地址','HUST_AUTH0_ISSUER · 签发方','ChatGPT · 最终请求的 scopes','终端 · 公网自检命令'];
+const ui=fields.map((name,i)=>{
+  const row=document.createElement('div'),label=document.createElement('label'),btn=document.createElement('button'),area=document.createElement('textarea');
+  area.id='r'+i; area.readOnly=true;area.rows=i<2?2:3;area.spellcheck=false;
+  label.htmlFor=area.id;label.textContent=name;btn.type='button';btn.textContent='复制';
+  btn.onclick=async()=>{
+    try {await navigator.clipboard.writeText(area.value);find('status').textContent='已复制'+name.split(' · ')[0]+'。';}
+    catch {area.focus();area.select();find('status').textContent='已选中文本，请用 Ctrl+C 或 ⌘C 复制。';}
+  };
+  row.className='cmd';row.append(label,btn);find('out').append(row,area);return {area,btn};
+});
+function refresh(){
+  const status=find('status');let values=[];
+  status.className='';
+  if (!find('origin').value.trim()||!find('tenant').value.trim()) status.textContent='等待输入两个域名。';
+  else try {
+    values=buildValues(find('origin').value, find('tenant').value, find('mode').value);
+    status.textContent='格式已检查。请确认两个域名都属于你。';
+  } catch(e){status.className='bad';status.textContent=e instanceof TypeError?'请检查域名格式。':e.message;}
+  ui.forEach(({area,btn},i)=>{area.value=values[i]||'';btn.disabled=!area.value;});
+}
+find('reset').onclick=()=>{find('origin').value='';find('tenant').value='';find('mode').value='read';refresh();};
+for(const id of ['origin','tenant','mode'])find(id).addEventListener('input',refresh);
+refresh();
+</script>
+</body></html>
