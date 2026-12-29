@@ -22,6 +22,10 @@ import {
   validateSubject,
   validateUid,
   validateTrashOperation,
+  validateOutgoingAttachments,
+  type NormalizedOutgoingAttachment,
+  type OutgoingAttachmentInput,
+  type OutgoingAttachmentSummary,
   type SearchQueryInput,
 } from './mailLogic.ts';
 
@@ -164,6 +168,7 @@ async function composeRfc5322Message(params: {
   html?: string;
   inReplyTo?: string;
   references?: string[];
+  attachments?: NormalizedOutgoingAttachment[];
 }): Promise<Buffer> {
   const compiler = nodemailer.createTransport({
     streamTransport: true,
@@ -180,6 +185,9 @@ async function composeRfc5322Message(params: {
     html: params.html || undefined,
     inReplyTo: params.inReplyTo,
     references: params.references && params.references.length > 0 ? params.references : undefined,
+    attachments: params.attachments && params.attachments.length > 0
+      ? params.attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType }))
+      : undefined,
   });
   if (Buffer.isBuffer(info.message)) {
     return info.message;
@@ -528,6 +536,7 @@ export async function createDraft(
     subject: string;
     text: string;
     html?: string;
+    attachments?: OutgoingAttachmentInput[];
     folder?: string;
     in_reply_to?: string;
     references?: string[];
@@ -537,6 +546,10 @@ export async function createDraft(
   const cc = validateAddressList(input.cc, 'Cc', false);
   const bcc = validateAddressList(input.bcc, 'Bcc', false);
   const subject = validateSubject(input.subject);
+  const attachments = validateOutgoingAttachments(input.attachments);
+  const attachmentSummary: OutgoingAttachmentSummary[] = attachments.map(
+    ({ filename, contentType, sizeBytes }) => ({ filename, contentType, sizeBytes }),
+  );
   const inReplyTo = formatHeaderMessageId(input.in_reply_to);
   const references = input.references?.map((ref) => assertNoControlChars(ref.trim(), 'References')).filter(Boolean);
 
@@ -550,6 +563,7 @@ export async function createDraft(
     html: input.html,
     inReplyTo,
     references,
+    attachments,
   });
 
   return withImapClient(config, async (client) => {
@@ -567,6 +581,8 @@ export async function createDraft(
       cc,
       bcc,
       subject,
+      attachmentCount: attachmentSummary.length,
+      attachments: attachmentSummary,
     };
   });
 }
@@ -580,6 +596,7 @@ export async function sendEmail(
     subject: string;
     text: string;
     html?: string;
+    attachments?: OutgoingAttachmentInput[];
     confirm_send?: boolean;
   },
 ) {
@@ -587,6 +604,10 @@ export async function sendEmail(
   const cc = validateAddressList(input.cc, 'Cc', false);
   const bcc = validateAddressList(input.bcc, 'Bcc', false);
   const subject = validateSubject(input.subject);
+  const attachments = validateOutgoingAttachments(input.attachments);
+  const attachmentSummary: OutgoingAttachmentSummary[] = attachments.map(
+    ({ filename, contentType, sizeBytes }) => ({ filename, contentType, sizeBytes }),
+  );
 
   if (input.confirm_send !== true) {
     return {
@@ -600,6 +621,7 @@ export async function sendEmail(
         subject,
         text: input.text,
         html: input.html,
+        attachments: attachmentSummary,
       }),
     };
   }
@@ -614,12 +636,17 @@ export async function sendEmail(
       subject,
       text: input.text,
       html: input.html || undefined,
+      attachments: attachments.length > 0
+        ? attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType }))
+        : undefined,
     });
     return {
       sent: true,
       messageId: info.messageId ?? null,
       acceptedCount: Array.isArray(info.accepted) ? info.accepted.length : 0,
       rejectedCount: Array.isArray(info.rejected) ? info.rejected.length : 0,
+      attachmentCount: attachmentSummary.length,
+      attachments: attachmentSummary,
     };
   } finally {
     transporter.close();
@@ -634,12 +661,17 @@ export async function replyEmail(
     uid_validity?: string;
     text: string;
     html?: string;
+    attachments?: OutgoingAttachmentInput[];
     reply_all?: boolean;
     confirm_send?: boolean;
   },
 ) {
   const folder = validateFolderName(input.folder);
   const uid = validateUid(input.uid);
+  const attachments = validateOutgoingAttachments(input.attachments);
+  const attachmentSummary: OutgoingAttachmentSummary[] = attachments.map(
+    ({ filename, contentType, sizeBytes }) => ({ filename, contentType, sizeBytes }),
+  );
 
   const replyContext = await withImapClient(config, async (client) => {
     const lock = await client.getMailboxLock(folder, { readOnly: true });
@@ -709,6 +741,7 @@ export async function replyEmail(
         html: input.html,
         inReplyTo: replyContext.inReplyTo,
         references: replyContext.references,
+        attachments: attachmentSummary,
       }),
     };
   }
@@ -724,6 +757,9 @@ export async function replyEmail(
       html: input.html || undefined,
       inReplyTo: replyContext.inReplyTo,
       references: replyContext.references.length > 0 ? replyContext.references : undefined,
+      attachments: attachments.length > 0
+        ? attachments.map(({ filename, content, contentType }) => ({ filename, content, contentType }))
+        : undefined,
     });
     return {
       sent: true,
@@ -733,6 +769,8 @@ export async function replyEmail(
       messageId: info.messageId ?? null,
       acceptedCount: Array.isArray(info.accepted) ? info.accepted.length : 0,
       rejectedCount: Array.isArray(info.rejected) ? info.rejected.length : 0,
+      attachmentCount: attachmentSummary.length,
+      attachments: attachmentSummary,
     };
   } finally {
     transporter.close();
