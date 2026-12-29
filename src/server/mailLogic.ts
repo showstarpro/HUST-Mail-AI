@@ -5,6 +5,27 @@ export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MiB
 export const MAX_SEARCH_LIMIT = 50;
 export const DEFAULT_SEARCH_LIMIT = 20;
 export const MAX_BODY_CHARS = 100_000;
+export const MAX_OUTGOING_ATTACHMENT_COUNT = 10;
+export const MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES = MAX_ATTACHMENT_BYTES;
+
+export interface OutgoingAttachmentInput {
+  filename: string;
+  content_base64: string;
+  content_type?: string;
+}
+
+export interface NormalizedOutgoingAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export interface OutgoingAttachmentSummary {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+}
 
 export class MailServiceError extends Error {
   readonly code: string;
@@ -124,6 +145,69 @@ export function sanitizeAttachmentFilename(filename: string | undefined, fallbac
   return cleaned.slice(0, 180);
 }
 
+export function validateOutgoingAttachments(
+  attachments: readonly OutgoingAttachmentInput[] | undefined,
+): NormalizedOutgoingAttachment[] {
+  if (!attachments || attachments.length === 0) return [];
+  if (attachments.length > MAX_OUTGOING_ATTACHMENT_COUNT) {
+    throw new MailServiceError(
+      'TOO_MANY_ATTACHMENTS',
+      \`No more than \${MAX_OUTGOING_ATTACHMENT_COUNT} attachments can be sent in one email.\`,
+    );
+  }
+
+  const maxEncodedLength = Math.ceil(MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES / 3) * 4;
+  const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+  let totalBytes = 0;
+
+  return attachments.map((attachment, index) => {
+    const encoded = attachment.content_base64;
+    if (typeof encoded !== 'string' || encoded.length === 0 ||
+        encoded.length % 4 !== 0 || !base64Pattern.test(encoded)) {
+      throw new MailServiceError('INVALID_ATTACHMENT', 'Attachment content must be standard Base64.');
+    }
+    if (encoded.length > maxEncodedLength) {
+      throw new MailServiceError(
+        'ATTACHMENT_TOO_LARGE',
+        \`Combined attachment size cannot exceed \${MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES} bytes.\`,
+      );
+    }
+
+    const content = Buffer.from(encoded, 'base64');
+    if (content.length === 0 || content.toString('base64') !== encoded) {
+      throw new MailServiceError('INVALID_ATTACHMENT', 'Attachment content must be canonical standard Base64.');
+    }
+
+    totalBytes += content.length;
+    if (totalBytes > MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES) {
+      throw new MailServiceError(
+        'ATTACHMENT_TOO_LARGE',
+        \`Combined attachment size cannot exceed \${MAX_OUTGOING_ATTACHMENT_TOTAL_BYTES} bytes.\`,
+      );
+    }
+
+    const filename = sanitizeAttachmentFilename(attachment.filename, index);
+    const rawContentType = attachment.content_type?.trim() || 'application/octet-stream';
+    assertNoControlChars(rawContentType, 'Attachment content type');
+    if (!/^[A-Za-z0-9!#  return cleaned.slice(0, 180);
+}
+
+export function truncateBody^_.+-]+\/[A-Za-z0-9!#  return cleaned.slice(0, 180);
+}
+
+export function truncateBody^_.+-]+$/.test(rawContentType)) {
+      throw new MailServiceError('INVALID_ATTACHMENT', 'Attachment content type must be a valid MIME type.');
+    }
+
+    return {
+      filename,
+      content,
+      contentType: rawContentType.toLowerCase(),
+      sizeBytes: content.length,
+    };
+  });
+}
+
 export function truncateBody(text: string | undefined, maxChars = MAX_BODY_CHARS): { text: string; truncated: boolean } {
   const value = text ?? '';
   if (value.length <= maxChars) {
@@ -213,6 +297,7 @@ export interface OutgoingPreview {
   hasHtml: boolean;
   inReplyTo?: string;
   references?: string[];
+  attachments?: OutgoingAttachmentSummary[];
   requiresConfirmation: true;
   recommendation: string;
   nextStep: string;
@@ -229,6 +314,7 @@ export function buildOutgoingPreview(params: {
   html?: string;
   inReplyTo?: string;
   references?: string[];
+  attachments?: OutgoingAttachmentSummary[];
 }): OutgoingPreview {
   const preview = truncateBody(params.text, 2000).text;
   return {
@@ -242,6 +328,7 @@ export function buildOutgoingPreview(params: {
     hasHtml: Boolean(params.html?.trim()),
     ...(params.inReplyTo ? { inReplyTo: params.inReplyTo } : {}),
     ...(params.references && params.references.length > 0 ? { references: params.references } : {}),
+    ...(params.attachments && params.attachments.length > 0 ? { attachments: params.attachments } : {}),
     requiresConfirmation: true,
     recommendation: 'Prefer create_draft unless the user explicitly approves sending this exact message.',
     nextStep: `Re-invoke ${params.action} with confirm_send: true only after explicit user approval.`,
