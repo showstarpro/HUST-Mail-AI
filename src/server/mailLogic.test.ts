@@ -11,6 +11,9 @@ import {
   normalizeReplySubject,
   sanitizeAttachmentFilename,
   sanitizeErrorMessage,
+  validateOutgoingAttachments,
+  MAX_ATTACHMENT_BYTES,
+  MAX_OUTGOING_ATTACHMENT_COUNT,
   truncateBody,
   validateAddressList,
   validateFolderName,
@@ -45,6 +48,43 @@ test('sanitizeAttachmentFilename strips traversal paths and control characters',
   assert.equal(sanitizeAttachmentFilename('C:\\temp\\report\r\n.pdf', 0), 'report.pdf');
   assert.equal(sanitizeAttachmentFilename('..', 2), 'attachment-3');
   assert.equal(sanitizeAttachmentFilename('', 0), 'attachment-1');
+});
+
+test('outgoing attachments are decoded, sanitized, MIME-validated, and size-limited', () => {
+  const encoded = Buffer.from('%PDF-1.7 sample').toString('base64');
+  const result = validateOutgoingAttachments([{
+    filename: '../CV\\final.pdf',
+    content_base64: encoded,
+    content_type: 'application/pdf',
+  }]);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].filename, 'final.pdf');
+  assert.equal(result[0].contentType, 'application/pdf');
+  assert.equal(result[0].content.toString('utf8'), '%PDF-1.7 sample');
+  assert.equal(result[0].sizeBytes, Buffer.byteLength('%PDF-1.7 sample'));
+
+  assert.throws(
+    () => validateOutgoingAttachments([{ filename: 'bad.pdf', content_base64: 'not-base64!' }]),
+    (err: unknown) => err instanceof MailServiceError && err.code === 'INVALID_ATTACHMENT',
+  );
+  assert.throws(
+    () => validateOutgoingAttachments([{ filename: 'bad.pdf', content_base64: encoded, content_type: 'application/pdf\r\nBcc:evil' }]),
+    (err: unknown) => err instanceof MailServiceError && err.code === 'INVALID_INPUT',
+  );
+  assert.throws(
+    () => validateOutgoingAttachments([{
+      filename: 'oversized.bin',
+      content_base64: 'A'.repeat(Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 4),
+    }]),
+    (err: unknown) => err instanceof MailServiceError && err.code === 'ATTACHMENT_TOO_LARGE',
+  );
+  assert.throws(
+    () => validateOutgoingAttachments(Array.from({ length: MAX_OUTGOING_ATTACHMENT_COUNT + 1 }, () => ({
+      filename: 'x.txt',
+      content_base64: encoded,
+    }))),
+    (err: unknown) => err instanceof MailServiceError && err.code === 'TOO_MANY_ATTACHMENTS',
+  );
 });
 
 test('buildImapSearchQuery defaults to all and validates ISO dates', () => {
