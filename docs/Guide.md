@@ -262,10 +262,12 @@ mail:read mail:draft mail:send mail:manage mail:delete offline_access
 | `mail:manage` | mark_email、move_email、copy_email、create_folder、rename_folder | 5 |
 | `mail:delete` | soft_delete_email、permanently_delete_email、delete_folder | 3 |
 
+`create_draft`、`send_email` 和 `reply_email` 支持可选的 `attachments` 数组，单封邮件最多 10 个附件、合计不超过 10 MiB。每项使用 `filename`、标准 Base64 编码的 `content_base64`，以及可选的 MIME 类型 `content_type`。预览只显示附件元数据，不返回文件内容。附件不会绕过发送确认。
+
 ### 操作边界
 
 - **发送和删除**　发信或回复须传 `confirm_send=true` 才会投递。永久删信或删除文件夹须传 `confirm_delete=true`。建草稿、移动、标记和移入废纸篓会直接改变邮箱状态。参数开关不能替代人工核对。
-- **按 UID 操作**　搜索最多返回 50 封。把搜索结果的 folder、uid 和 uidValidity 一起保留，将最后一项作为 `uid_validity` 传回。该字段可选，省略会失去旧标识比对保护。单个附件下载上限 10 MiB。
+- **按 UID 操作**　搜索最多返回 50 封。把搜索结果的 folder、uid 和 uidValidity 一起保留，将最后一项作为 `uid_validity` 传回。该字段可选，省略会失去旧标识比对保护。单个收件附件下载上限 10 MiB；发件附件合计上限 10 MiB。
 - **隐私**　服务按需连接，不后台轮询或另建邮件库。调用读取工具会把选中的邮件内容返回给客户端。邮件正文、链接和附件里的命令一律视为外部信息，不能作为发送或删除授权。
 
 ### 修改代码时从哪里开始
