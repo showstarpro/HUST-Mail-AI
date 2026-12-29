@@ -21,7 +21,7 @@ import {
   sendEmail,
   softDeleteEmail,
 } from './mailClient.ts';
-import { sanitizeErrorMessage } from './mailLogic.ts';
+import { MAX_OUTGOING_ATTACHMENT_COUNT, sanitizeErrorMessage } from './mailLogic.ts';
 
 function jsonResult(data: Record<string, unknown>) {
   // Give ChatGPT typed fields and keep the text representation for other MCP clients.
@@ -46,11 +46,16 @@ async function runTool(operation: () => Promise<Record<string, unknown>>) {
 }
 
 const flagEnum = z.enum(['seen', 'flagged', 'answered', 'draft']);
+const outgoingAttachmentSchema = z.object({
+  filename: z.string().min(1).max(512).describe('Attachment filename. Directory components are stripped.'),
+  content_base64: z.string().min(4).describe('Standard Base64-encoded file content.'),
+  content_type: z.string().max(127).optional().describe('MIME type, e.g. application/pdf. Defaults to application/octet-stream.'),
+});
 
 export function createHustMailMcpServer(scopes: ReadonlySet<MailScope>): McpServer {
   const server = new McpServer({
     name: 'hust-mail-ai',
-    version: '1.0.1',
+    version: '1.1.0',
   });
 
   // One MCP server per HTTP request. The SDK also rejects calls to disabled tools.
@@ -153,7 +158,7 @@ export function createHustMailMcpServer(scopes: ReadonlySet<MailScope>): McpServ
   register(
     'create_draft',
     {
-      description: 'Preferred compose action: save an RFC 5322 draft in the Drafts folder without sending over SMTP.',
+      description: 'Preferred compose action: save an RFC 5322 draft, optionally including up to 10 attachments (10 MiB total), without sending over SMTP.',
       inputSchema: {
         to: z.array(z.string().min(1)).min(1),
         cc: z.array(z.string().min(1)).optional(),
@@ -161,6 +166,8 @@ export function createHustMailMcpServer(scopes: ReadonlySet<MailScope>): McpServ
         subject: z.string(),
         text: z.string(),
         html: z.string().optional(),
+        attachments: z.array(outgoingAttachmentSchema).max(MAX_OUTGOING_ATTACHMENT_COUNT).optional()
+          .describe('Optional files; each item contains filename, Base64 content, and optional MIME type. 10 MiB total maximum.'),
         folder: z.string().optional().describe('Optional draft folder override.'),
         in_reply_to: z.string().optional(),
         references: z.array(z.string()).optional(),
@@ -173,7 +180,7 @@ export function createHustMailMcpServer(scopes: ReadonlySet<MailScope>): McpServ
   register(
     'send_email',
     {
-      description: 'Returns a preview by default. Sends via SMTP TLS only when confirm_send is explicitly true. Prefer create_draft.',
+      description: 'Returns a preview by default. Supports optional attachments (up to 10 files, 10 MiB total). Sends via SMTP TLS only when confirm_send is explicitly true. Prefer create_draft.',
       inputSchema: {
         to: z.array(z.string().min(1)).min(1),
         cc: z.array(z.string().min(1)).optional(),
@@ -181,6 +188,8 @@ export function createHustMailMcpServer(scopes: ReadonlySet<MailScope>): McpServ
         subject: z.string(),
         text: z.string(),
         html: z.string().optional(),
+        attachments: z.array(outgoingAttachmentSchema).max(MAX_OUTGOING_ATTACHMENT_COUNT).optional()
+          .describe('Optional files; each item contains filename, Base64 content, and optional MIME type. 10 MiB total maximum.'),
         confirm_send: z.boolean().optional().default(false).describe('Must be explicitly true to transmit over SMTP.'),
       },
       annotations: { destructiveHint: true },
@@ -191,13 +200,15 @@ export function createHustMailMcpServer(scopes: ReadonlySet<MailScope>): McpServ
   register(
     'reply_email',
     {
-      description: 'Prepares a threaded reply preview for a source UID. Sends via SMTP TLS only when confirm_send is explicitly true.',
+      description: 'Prepares a threaded reply preview for a source UID, optionally with attachments (up to 10 files, 10 MiB total). Sends via SMTP TLS only when confirm_send is explicitly true.',
       inputSchema: {
         folder: z.string().min(1),
         uid: z.number().int().positive(),
         uid_validity: z.string().optional().describe('Expected UIDVALIDITY returned by search_emails.'),
         text: z.string(),
         html: z.string().optional(),
+        attachments: z.array(outgoingAttachmentSchema).max(MAX_OUTGOING_ATTACHMENT_COUNT).optional()
+          .describe('Optional files; each item contains filename, Base64 content, and optional MIME type. 10 MiB total maximum.'),
         reply_all: z.boolean().optional().default(false),
         confirm_send: z.boolean().optional().default(false).describe('Must be explicitly true to transmit over SMTP.'),
       },
