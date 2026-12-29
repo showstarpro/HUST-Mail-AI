@@ -57,6 +57,16 @@ npm start
 | `mail:manage` | 5 | 标记、移动、复制、新建和重命名文件夹 |
 | `mail:delete` | 3 | 移至废纸篓、永久删除、删除文件夹 |
 
+`create_draft`、`send_email` 和 `reply_email` 均支持可选的 `attachments` 数组，每项包含 `filename`、`content_base64` 和可选的 `content_type`（MIME 类型）。单封邮件最多 10 个附件，合计不超过 10 MiB；省略 MIME 类型时使用 `application/octet-stream`。发送预览只返回文件名、MIME 类型和大小，不回显 Base64 文件内容。示例：
+
+```json
+{
+  "filename": "Academic-CV.pdf",
+  "content_base64": "JVBERi0xLjc...",
+  "content_type": "application/pdf"
+}
+```
+
 发信与回复在 `confirm_send=true` 时才投递，永久删除及删除文件夹需要 `confirm_delete=true`。建草稿、标记、移动和移入废纸篓会直接修改邮箱。对已有邮件操作时请传回搜索结果中的 UID 和 UIDVALIDITY。
 
 ## 自检与隐私
